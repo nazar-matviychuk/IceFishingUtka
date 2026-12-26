@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="uk"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Зимова рибалка на Утці</title>
+<style>
+*{box-sizing:border-box;margin:0;touch-action:none;user-select:none;-webkit-user-select:none}
+body{overflow:hidden;background:#0d2436;color:#eaf6ff;font:600 15px system-ui,sans-serif}
+canvas{position:fixed;inset:0}
+.ui{position:fixed;left:0;right:0;padding:10px}
+#top{top:env(safe-area-inset-top);display:flex;gap:6px;align-items:center}
+.chip{background:#0d2436cc;padding:8px 10px;border-radius:12px}
+#bot{bottom:env(safe-area-inset-bottom);display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+button{font:700 14px system-ui,sans-serif;min-height:56px;border:0;border-radius:16px;background:#eaf6ff;color:#0d2436}
+button:disabled{opacity:.4}button:active{transform:scale(.96)}
+#act{grid-column:1/-1;min-height:72px;background:#ff7a2f;color:#1b0a00;font-size:20px}
+#msg{position:fixed;top:70px;left:12px;right:12px;text-align:center;}#text{display:inline-block;background:#0d2436cc;padding:6px 10px;border-radius:10px}
+#bar{display:none;height:16px;background:#0d2436;border-radius:8px;overflow:hidden;margin-top:10px}
+#fill{height:100%;width:0}
+#modal{display:none;position:fixed;inset:0;background:#0d2436f2;padding:20px 16px;overflow:auto;touch-action:pan-y}
+#modal *{touch-action:pan-y}
+.row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid #ffffff22}
+.row button{min-width:110px}
+button.wide{width:100%;margin-top:14px}
+</style></head><body>
+<div class="ui" id="top"><span class="chip" id="coins"></span><span class="chip" id="info"></span><span style="flex:1"></span><button id="full" aria-label="Повний екран" style="width:56px">⛶</button></div>
+<div id="msg"><div id="text">Тапайте по екрану, щоб грати мормишкою</div><div id="bar"><div id="fill"></div></div></div>
+<div class="ui" id="bot"><button id="act">Підсікти</button><button id="cam">Підводна камера</button><button id="drill">Ходити</button><button id="creel">Садок</button><button id="shop">Магазин</button></div>
+<div id="modal"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+if(!window.THREE)document.getElementById('text').textContent='Не вдалося завантажити 3D. Перевірте інтернет і оновіть сторінку.';
+const $=id=>document.getElementById(id),R=(a,b)=>a+Math.random()*(b-a),V=(x,y,z)=>new THREE.Vector3(x,y,z);
+const SP=[ // назва, колір, мін/макс кг, ціна за кг, сила, ритм від/до, улюблена приманка
+{n:'Окунь',c:0x8fae3c,a:.1,b:.9,p:60,f:12,r:[1.2,3],l:1},
+{n:'Плітка',c:0xc5d2da,a:.08,b:.6,p:50,f:9,r:[.5,1.5],l:2},
+{n:'Лящ',c:0xc7a35a,a:.5,b:3,p:70,f:13,r:[.2,.8],l:2},
+{n:'Щука',c:0x3f7a4a,a:1,b:5,p:90,f:22,r:[1.4,4],l:3},
+{n:'Судак',c:0x99a089,a:.8,b:4,p:110,f:17,r:[.7,2],l:3}];
+const SHOP={line:[['Жилка 0,12 мм (≈1,2 кг)',0,1.2],['Жилка 0,18 мм (≈2,8 кг)',250,2.8],['Жилка 0,25 мм (≈5,5 кг)',700,5.5]],
+lure:[['Проста мормишка',0],['Чортик (окунь)',150],['Вольфрамова крапля (плітка, лящ)',200],['Балансир (щука, судак)',350]],
+auger:[['Ручний льодобур',0,3.5],['Титановий льодобур',400,1.8],['Мотобур',1200,.8]],
+sonar:[['Без ехолота',0],['Ехолот',500]]};
+let S={coins:0,creel:[],own:{line:[0],lure:[0],auger:[0],sonar:[0]},use:{line:0,lure:0,auger:0,sonar:0}};
+try{const d=JSON.parse(localStorage.getItem('iceFish1'));if(d&&d.use)S=d}catch(e){}
+const save=()=>{try{localStorage.setItem('iceFish1',JSON.stringify(S))}catch(e){}};
+
+/* Звук */
+let AC,noise;
+function audio(){if(AC){AC.resume();return}
+ const C=window.AudioContext||window.webkitAudioContext;if(!C)return;AC=new C();
+ noise=AC.createBuffer(1,AC.sampleRate*2,AC.sampleRate);const d=noise.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=R(-1,1);
+ const s=AC.createBufferSource(),f=AC.createBiquadFilter(),g=AC.createGain(),l=AC.createOscillator(),lg=AC.createGain();
+ s.buffer=noise;s.loop=true;f.frequency.value=420;g.gain.value=.12;l.frequency.value=.13;lg.gain.value=220;
+ l.connect(lg).connect(f.frequency);s.connect(f).connect(g).connect(AC.destination);s.start();l.start()}
+function burst(freq,dur,vol,type='bandpass'){if(!AC)return;const s=AC.createBufferSource(),f=AC.createBiquadFilter(),g=AC.createGain(),t=AC.currentTime;
+ s.buffer=noise;f.type=type;f.frequency.setValueAtTime(freq,t);f.frequency.exponentialRampToValueAtTime(freq*.4,t+dur);
+ g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(.001,t+dur);s.connect(f).connect(g).connect(AC.destination);s.start(t,R(0,1),dur)}
+
+/* Сцена */
+const ren=new THREE.WebGLRenderer({antialias:true,logarithmicDepthBuffer:true});ren.setPixelRatio(Math.min(devicePixelRatio,2));document.body.prepend(ren.domElement);
+const scene=new THREE.Scene(),cam=new THREE.PerspectiveCamera(65,1,.05,1500);
+scene.background=new THREE.Color();scene.fog=new THREE.FogExp2(0,.025);
+function resize(){ren.setSize(innerWidth,innerHeight);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix()}
+addEventListener('resize',resize);resize();
+const hemi=new THREE.HemisphereLight(0xdff2ff,0x446077,.8),sun=new THREE.DirectionalLight(0xffffff,.6);sun.position.set(8,12,4);scene.add(hemi,sun);
+const mat=(c,o={})=>new THREE.MeshLambertMaterial(Object.assign({color:c,flatShading:true},o));
+function add(g,m,x=0,y=0,z=0,p=scene){const o=new THREE.Mesh(g,m);o.position.set(x,y,z);p.add(o);return o}
+const LAKE=[[558.7,-222.7],[544.3,-228.3],[528.3,-226.7],[509.2,-214.7],[466.1,-205.1],[446.9,-209.9],[431.8,-208.3],[412.6,-217.1],[396.6,-219.5],[386.3,-216.3],[357.5,-217.1],[342.4,-211.5],[283.3,-217.9],[273.7,-214.7],[250.6,-216.3],[237.0,-208.3],[218.7,-210.7],[208.3,-199.5],[194.7,-193.1],[168.4,-188.3],[136.5,-188.3],[110.9,-174.8],[68.6,-160.4],[58.3,-150.0],[46.3,-148.4],[26.3,-136.5],[2.4,-130.1],[-40.7,-106.9],[-48.7,-91.0],[-66.2,-92.6],[-71.8,-85.4],[-83.8,-82.2],[-126.1,-55.1],[-142.1,-39.9],[-160.4,-35.1],[-182.8,-23.1],[-197.9,-0.8],[-197.9,17.6],[-187.5,54.3],[-188.3,63.8],[-158.0,211.5],[-142.1,218.7],[-73.4,183.6],[-62.3,182.8],[-59.1,175.6],[-50.3,170.0],[-47.1,158.0],[-34.3,141.3],[10.4,97.4],[22.3,62.3],[65.4,31.1],[92.6,3.2],[102.2,1.6],[136.5,-20.8],[146.8,-43.9],[160.4,-51.9],[170.0,-47.9],[210.7,-68.6],[228.3,-74.2],[237.8,-73.4],[299.3,-103.0],[306.5,-112.5],[320.0,-114.1],[343.2,-126.1],[367.9,-129.3],[394.3,-143.7],[492.4,-148.4],[511.6,-156.4],[518.0,-154.8],[529.1,-143.7],[536.3,-144.5],[540.3,-154.8],[552.3,-163.6],[552.3,-175.6],[557.9,-190.7]];
+const W=(x,y)=>[(x-330)/1.253,(y-450)/1.253];
+const inside=(x,z)=>LAKE.reduce((c,[ax,az],i)=>{const[bx,bz]=LAKE[(i+1)%LAKE.length];return(az>z)!=(bz>z)&&x<(bx-ax)*(z-az)/(bz-az)+ax?!c:c},false);
+const shape=new THREE.Shape(LAKE.map(([x,z])=>new THREE.Vector2(x,-z)));
+const shoreShape=new THREE.Shape([[-900,-900],[900,-900],[900,900],[-900,900]].map(p=>new THREE.Vector2(...p)));shoreShape.holes.push(shape);
+const ice=add(new THREE.ShapeGeometry(shape),mat(0xa9c9dc,{side:THREE.DoubleSide}));ice.rotation.x=-Math.PI/2;
+add(new THREE.ShapeGeometry(shoreShape),mat(0xdde8ee),0,.02,0).rotation.x=-Math.PI/2;
+for(let i=0;i<60;i++){const a=R(0,6.28),r=R(3,20),p=add(new THREE.CircleGeometry(R(.3,1.4),6),mat(0xf4fbff),Math.cos(a)*r,.004+i*.00002,Math.sin(a)*r);p.rotation.x=-Math.PI/2}
+const bark=mat(0x5a4032),pine=mat(0x1f4d43),snow=mat(0xffffff);
+/* Дороги */
+for(const path of[[[45,360],[75,500],[105,660],[130,920]],[[30,345],[200,250],[400,140],[580,70],[720,30],[1000,0]],[[1055,130],[1050,210],[1010,340],[950,430],[860,500],[665,630],[430,915],[0,930]],[[380,590],[372,545],[420,500],[560,420],[700,330],[850,280],[940,275],[1060,335]],[[120,760],[240,730],[330,670],[470,575],[620,440],[700,390],[860,335]]])
+ for(let i=1;i<path.length;i++){const[a,b]=W(...path[i-1]),[c,d]=W(...path[i]);add(new THREE.BoxGeometry(6,.06,Math.hypot(c-a,d-b)+3),mat(0x77818a),(a+c)/2,.05,(b+d)/2).rotation.y=Math.atan2(c-a,d-b)}
+/* Будівлі першої лінії: x, y, ширина, довжина (пікселі знімка), кут, висота м, дах */
+const RED=0xb5473a,GR=0x6d747c,BR=0x7a5a48,BL=0x2f55c0;
+for(const[x,y,w,l,a,h,c]of[[97,385,40,65,25,12,0x3fa05a],[25,440,35,50,10,10,GR],[18,520,35,60,10,15,GR],[35,630,40,45,10,10,0xdddddd],[45,695,60,35,10,12,BL],
+[140,350,24,18,28,4,GR],[170,320,30,20,28,4,BR],[220,275,26,18,28,5,RED],[262,258,30,20,28,4,GR],[305,232,24,18,28,4,BR],[355,215,32,20,28,4,GR],[420,190,28,18,26,5,BR],[482,168,30,20,24,4,RED],[545,145,26,18,22,4,GR],[615,135,30,20,15,4,BR],[705,128,28,18,5,4,GR],[800,118,30,20,8,4,RED],[900,100,28,20,10,4,BR],[975,95,30,20,30,5,GR],
+[320,170,70,22,28,15,GR],[350,135,65,22,28,15,GR],[510,70,60,22,22,15,GR],[640,40,80,24,15,15,GR],
+[232,742,24,18,60,4,BR],[290,722,28,20,55,5,RED],[340,690,24,18,50,4,GR],[405,560,26,18,45,4,BR],[452,522,28,20,40,4,GR],[520,475,26,18,40,5,RED],[565,450,30,20,35,4,BR],[625,418,24,18,35,4,GR],[650,452,28,20,35,5,RED],[702,382,26,18,30,4,GR],[762,350,30,20,20,4,BR],[822,320,26,18,20,4,RED],[885,300,28,18,10,4,GR],[945,335,30,20,40,4,BR],
+[590,675,34,130,40,16,GR],[960,605,130,200,0,12,GR],[1055,380,50,30,0,8,RED]]){
+ const g=new THREE.Group(),[px,pz]=W(x,y),bw=w/1.253,bl=l/1.253;g.position.set(px,0,pz);g.rotation.y=a*Math.PI/180;scene.add(g);
+ add(new THREE.BoxGeometry(bw,h,bl),mat(h>6?0xc9bfb0:0xd8c3a0),0,h/2,0,g);
+ if(h<7){const q=add(new THREE.ConeGeometry(.75,1,4).rotateY(Math.PI/4),mat(c),0,h+1.3,0,g);q.scale.set(bw,2.6,bl)}
+ else{add(new THREE.BoxGeometry(bw+.6,.6,bl+.6),mat(c),0,h,0,g);for(let k=2;k<h-1;k+=3)add(new THREE.BoxGeometry(bw+.1,1.1,bl+.1),mat(0x3a5368),0,k,0,g)}}
+/* Дерева вздовж берега */
+const T3=[];LAKE.forEach(([ax,az],i)=>{const[bx,bz]=LAKE[(i+1)%LAKE.length],l=Math.hypot(bx-ax,bz-az);
+ for(let d=0;d<l;d+=6){let nx=(bz-az)/l,nz=(ax-bx)/l;const x=ax+(bx-ax)*d/l,z=az+(bz-az)*d/l;if(inside(x+nx*2,z+nz*2)){nx=-nx;nz=-nz}
+  const o=R(2,6);if(!inside(x+nx*o,z+nz*o))T3.push([x+nx*o,z+nz*o,R(.6,1.4)])}});
+const dm=new THREE.Object3D();function inst(g,m,list,y){const im=new THREE.InstancedMesh(g,m,list.length);list.forEach(([x,z,k],i)=>{dm.position.set(x,y*k,z);dm.scale.setScalar(k);dm.updateMatrix();im.setMatrixAt(i,dm.matrix)});im.frustumCulled=false;scene.add(im)}
+inst(new THREE.CylinderGeometry(.15,.25,3,5),bark,T3,1.5);
+inst(new THREE.ConeGeometry(1.5,4,6),pine,T3.filter((_,i)=>i%3==0),3.5);
+inst(new THREE.IcosahedronGeometry(1.8,1),new THREE.MeshBasicMaterial({color:0x6b5446,wireframe:true}),T3.filter((_,i)=>i%3),3.8);
+const flakes=new Float32Array(1800);for(let i=0;i<1800;i+=3){flakes[i]=R(-12,12);flakes[i+1]=R(0,9);flakes[i+2]=R(-12,12)}
+const sg=new THREE.BufferGeometry();sg.setAttribute('position',new THREE.BufferAttribute(flakes,3));
+const snowfall=new THREE.Points(sg,new THREE.PointsMaterial({color:0xffffff,size:.05}));scene.add(snowfall);
+
+/* Лунка, ящик, вудка */
+const spot=new THREE.Group();scene.add(spot);
+function holeAt(p){const m=add(new THREE.CircleGeometry(.24,14),new THREE.MeshBasicMaterial({color:0x08283c}),0,.012,0,p);m.rotation.x=-Math.PI/2;
+ const r=add(new THREE.TorusGeometry(.27,.045,4,14),snow,0,.02,0,p);r.rotation.x=Math.PI/2;return[m,r]}
+const hole=holeAt(spot);
+const lid=add(new THREE.CircleGeometry(.24,14),new THREE.MeshBasicMaterial({color:0xe8f6ff,transparent:true,opacity:0}),0,.03,0,spot);lid.rotation.x=-Math.PI/2;let frost=0;
+add(new THREE.BoxGeometry(.6,.4,.4),mat(0x2e6f9e),.85,.2,.55,spot);add(new THREE.BoxGeometry(.64,.08,.44),mat(0xff7a2f),.85,.44,.55,spot);
+const cyl=(r,c,p)=>add(new THREE.CylinderGeometry(r,r,1,6),mat(c),0,0,0,p);
+const rod=[...Array(10)].map((_,i)=>cyl(.022-i*.0016,i<2?0xb98a55:0x26313a,spot));
+const nod=[...Array(6)].map((_,i)=>cyl(.006,i%2?0xffffff:0xff3b30,spot));
+function place(m,a,b){const d=b.clone().sub(a),l=d.length();m.position.copy(a).addScaledVector(d,.5);m.scale.y=l;m.quaternion.setFromUnitVectors(V(0,1,0),d.normalize())}
+const lineG=new THREE.BufferGeometry().setFromPoints([V(0,0,0),V(0,0,0),V(0,0,0)]);
+const line=new THREE.Line(lineG,new THREE.LineBasicMaterial({color:0x334455}));line.frustumCulled=false;spot.add(line);
+const lure=add(new THREE.OctahedronGeometry(.07),new THREE.MeshBasicMaterial({color:0xffd23f}),0,-2,0,spot);
+const auger=new THREE.Group();spot.add(auger);auger.visible=false;
+add(new THREE.CylinderGeometry(.025,.025,1.3,6),mat(0x333b44),0,.65,0,auger);
+const helix=[];for(let i=0;i<=80;i++){const a=i*.4;helix.push(V(Math.cos(a)*.12,i*.009,Math.sin(a)*.12))}
+add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(helix),100,.022,4),mat(0x9fb2c0),0,0,0,auger);
+add(new THREE.BoxGeometry(.5,.06,.06),mat(0xff7a2f),0,1.3,0,auger);
+const bed=add(new THREE.PlaneGeometry(40,40),mat(0x3b4a35),0,-4,0,spot);bed.rotation.x=-Math.PI/2;
+const weeds=[...Array(30)].map(()=>add(new THREE.ConeGeometry(.08,R(.4,1.3),4),mat(0x3d7a4d),R(-4,4),0,R(-5,1),spot));
+
+/* Риби */
+let fish=[],depth=3;
+function fishModel(s,w){const g=new THREE.Group(),m=mat(SP[s].c,{emissive:SP[s].c,emissiveIntensity:.15});
+ const body=add(new THREE.OctahedronGeometry(.22,1),m,0,0,0,g);body.scale.set(s>2?2.1:1.5,s==2?1.15:s>2?.6:.8,.45);
+ const tail=add(new THREE.ConeGeometry(.14,.22,4),m,s>2?-.55:-.42,0,0,g);tail.rotation.z=-Math.PI/2;tail.scale.z=.3;
+ add(new THREE.SphereGeometry(.028,5,4),new THREE.MeshBasicMaterial({color:0x111111}),s>2?.3:.22,.04,.1,g);
+ g.scale.setScalar(.65+Math.cbrt(w)*.4);return g}
+function newFish(){let x=R(0,zw.reduce((a,b)=>a+b)),s=0;while(x>zw[s])x-=zw[s++];const w=+R(SP[s].a,SP[s].b).toFixed(2),g=fishModel(s,w);spot.add(g);
+ return{s,w,g,a:R(0,6.28),r:R(1.2,3),y:R(-.5,.6),i:0,st:'roam',wait:R(0,4)}}
+/* Озеро: місця з різною рибою */
+const Z=(n,p,o)=>{const[x,z]=W(...p);return Object.assign({n,x,z},o)};
+const ZONES=[Z('очерет',[470,250],{r:40,d:1.8,q:6,w:[4,3,0,3,0]}),Z('яма',[220,560],{r:45,d:6,q:7,w:[0,2,5,0,3]}),Z('бровка',[640,285],{r:40,d:4,q:5,w:[3,1,1,1,4]})];
+function place2(x,z){for(const o of ZONES){const k=1-Math.hypot(x-o.x,z-o.z)/o.r;if(k>0)return{zone:o.n,w:o.w,n:2+Math.round((o.q-2)*Math.min(1,k*1.5)),d:+(3+(o.d-3)*Math.min(1,k*2)).toFixed(1)}}
+ return{zone:'',w:[3,4,1,0,0],n:Math.max(0,Math.round(1+Math.sin(x*.6)*Math.cos(z*.5)*1.5)),d:3}}
+let zw,holes=[],walk=false,yaw=0,joy={x:0,y:0},stepT=0;const me=V(0,0,0);
+function sit(h){fish.forEach(f=>spot.remove(f.g));zw=h.w;depth=h.d;spot.position.copy(h.p);
+ if(!h.fish)h.fish=[...Array(h.n)].map(newFish);else h.fish.forEach(f=>{f.i=0;f.st='roam';spot.add(f.g)});fish=h.fish;
+ bed.position.y=-depth-.7;weeds.forEach(w=>{w.visible=h.zone=='очерет';w.position.y=-depth-.7+w.geometry.parameters.height/2})}
+const newHole=(x,z)=>{const h=Object.assign(place2(x,z),{p:V(x,0,z)});holes.push(h);return h};
+const first=newHole(0,0);first.n=3;sit(first);holeAt(scene);
+const reed=mat(0xb59a5b),[Rz,Pz,Bz]=ZONES;
+for(let i=0,n=0;n<500&&i<20000;i++){const x=Rz.x+R(-35,35),z=Rz.z+R(-35,35),h=R(.5,1.6);if(inside(x,z)&&!inside(x,z-9)){add(new THREE.ConeGeometry(.04,h,3),reed,x,h/2,z);n++}}
+for(let i=0;i<6;i++){const h=newHole(Pz.x-5+i%3*5,Pz.z-3+(i/3|0)*6);holeAt(scene).forEach(o=>o.position.add(h.p))}
+for(const dx of[-4,4]){const x=Bz.x+dx,z=Bz.z;add(new THREE.CylinderGeometry(.03,.03,1.4,5),bark,x,.7,z);add(new THREE.BoxGeometry(.4,.25,.03),mat(0xff3b30),x+.2,1.25,z)}
+/* Міні-карта */
+const mm=document.createElement('canvas');mm.width=360;mm.height=230;mm.style.cssText='position:fixed;left:auto;right:8px;top:136px;width:180px;height:115px;display:none;background:#0d2436cc;border-radius:12px;pointer-events:none';document.body.append(mm);
+function drawMap(){const c=mm.getContext('2d'),P=(x,z)=>[(x+205)*.45+5,(z+232)*.45+8],dot=(x,z,col,rad=6)=>{c.fillStyle=col;c.beginPath();c.arc(...P(x,z),rad,0,7);c.fill()};
+ c.clearRect(0,0,360,230);c.beginPath();LAKE.forEach(([x,z])=>c.lineTo(...P(x,z)));c.fillStyle='#a9c9dc';c.fill();
+ dot(Rz.x,Rz.z,'#8a7a2a',9);dot(Pz.x,Pz.z,'#16405c',9);dot(Bz.x,Bz.z,'#ff3b30');holes.forEach(h=>dot(h.p.x,h.p.z,'#000',2.5));dot(me.x,me.z,'#ff7a2f',7);
+ c.strokeStyle='#ff7a2f';c.lineWidth=3;c.beginPath();c.moveTo(...P(me.x,me.z));c.lineTo(...P(me.x-Math.sin(yaw)*40,me.z-Math.cos(yaw)*40));c.stroke();
+ c.fillStyle='#fff';c.fillRect(10,215,45,4);c.font='18px sans-serif';c.fillText('100 м',62,222)}
+const ahead=()=>V(me.x-Math.sin(yaw)*2.2,0,me.z-Math.cos(yaw)*2.2);
+const near=()=>holes.find(h=>h.p.distanceTo(ahead())<1.3);
+const mark=add(new THREE.TorusGeometry(.3,.03,4,20),new THREE.MeshBasicMaterial({color:0xff7a2f}));mark.rotation.x=Math.PI/2;mark.visible=false;
+function setWalk(v){mm.style.display=v?'block':'none';mark.visible=v;walk=v;under=false;biter=null;jigs=[];joy={x:0,y:0};msgT=0;spot.visible=!v;
+ $('drill').textContent=v?'Назад':'Ходити';$('cam').textContent='Підводна камера';$('cam').disabled=v}
+function walkAction(){audio();let h=near();if(h){setWalk(false);sit(h);frost=0;return}
+ const p=ahead();if(!inside(p.x,p.z))return;setWalk(false);h=newHole(p.x,p.z);sit(h);frost=0;fish.forEach(f=>f.wait=R(6,11));drilling=.001;say('Буримо...',9)}
+
+/* Гра */
+let under=false,jigs=[],lift=0,liftV=0,biter=null,biteT=0,fight=null,hold=false,drilling=0,msgT=0,T=0,clickT=0,scrapeT=0;
+const say=(t,s=3)=>{$('text').textContent=t;msgT=s};
+function jig(power){if(walk||fight||drilling||biter)return;if(frost>=1)return say('Лунка замерзла. Прочистіть її.');audio();liftV+=power;jigs.push(T);burst(2500,.08,.05)}
+function flee(f){f.st='flee';f.i=0;f.wait=R(5,9)}
+function strike(){audio();if(drilling)return;
+ if(frost>=1&&!fight){frost=0;burst(1800,.6,.4);say('Лунку прочищено');return}
+ if(biter){const f=biter;biter=null;f.st='hooked';fight={f,t:40,d:depth,slack:0,surge:0,next:1,e:1};liftV+=1;burst(900,.5,.5,'lowpass');say('Є! Тримайте кнопку, щоб тягнути. Червона шкала: відпустіть.',5);return}
+ if(!fight){liftV+=1.2;const near=fish.find(f=>f.st=='near');if(near){flee(near);say('Зарано: рибу сполохано')}}}
+function lose(t){flee(fight.f);fight=null;say(t)}
+function land(){const f=fight.f,s=SP[f.s];S.creel.push({s:f.s,w:f.w});save();burst(1400,.9,.7,'lowpass');
+ say(`Улов: ${s.n}, ${f.w} кг`,4);spot.remove(f.g);const i=fish.indexOf(f);if(Math.random()<.5)fish[i]=newFish();else fish.splice(i,1);fight=null}
+const act=$('act');
+act.onpointerdown=e=>{e.preventDefault();act.setPointerCapture(e.pointerId);hold=true;if(walk)return walkAction();if(!fight)strike()};
+act.onpointerup=act.onpointercancel=()=>hold=false;
+let py=null;const cv=ren.domElement;
+let px=0;cv.onpointerdown=e=>{px=e.clientX;py=e.clientY;cv.setPointerCapture(e.pointerId)};
+const clamp=v=>Math.max(-1,Math.min(1,v));cv.onpointermove=e=>{if(walk&&py!==null)joy={x:clamp((e.clientX-px)/80),y:clamp((py-e.clientY)/80)}};
+cv.onpointercancel=()=>{py=null;joy={x:0,y:0}};
+cv.onpointerup=e=>{joy={x:0,y:0};if(py===null)return;const d=py-e.clientY;jig(d>40?Math.min(2,.8+d/200):.7);py=null};
+$('cam').onclick=()=>{audio();under=!under;$('cam').textContent=under?'Вид над льодом':'Підводна камера'};
+$('drill').onclick=()=>{audio();if(fight||drilling)return;if(walk)return setWalk(false);
+ me.copy(spot.position).add(V(0,0,2.2));yaw=0;setWalk(true)};
+$('full').onclick=()=>{const d=document,el=d.documentElement,on=d.fullscreenElement||d.webkitFullscreenElement;
+ const fn=on?d.exitFullscreen||d.webkitExitFullscreen:el.requestFullscreen||el.webkitRequestFullscreen;
+ if(fn)fn.call(on?d:el);else say('Цей браузер не дає повного екрана. Додайте сторінку на головний екран.',5)};
+
+/* Садок і магазин */
+const price=c=>Math.round(c.w*SP[c.s].p)+5;
+function panel(kind){hold=false;const m=$('modal');m.style.display='block';
+ const titles={line:'Жилки',lure:'Мормишки',auger:'Льодобури',sonar:'Ехолот'};
+ let h=`<h2>${kind=='shop'?'Магазин':'Садок'} · ${S.coins} монет</h2>`;
+ if(kind=='shop')for(const k in SHOP){h+=`<h3 style="margin-top:14px">${titles[k]}</h3>`;
+  SHOP[k].forEach((it,i)=>{h+=`<div class="row"><span>${it[0]}</span><button data-k="${k}" data-i="${i}">${S.use[k]==i?'✓ Обрано':S.own[k].includes(i)?'Обрати':it[1]+' монет'}</button></div>`})}
+ else{h+=S.creel.map(c=>`<div class="row"><span>${SP[c.s].n}, ${c.w} кг</span><span>${price(c)} монет</span></div>`).join('')||'<p style="margin-top:14px">Садок порожній. Зловіть першу рибу.</p>';
+  if(S.creel.length)h+=`<button class="wide" data-sell="1">Продати все за ${S.creel.reduce((a,c)=>a+price(c),0)} монет</button>`}
+ m.innerHTML=h+'<button class="wide" data-close="1">Закрити</button>'}
+$('modal').onclick=e=>{const d=e.target.dataset;
+ if(d.close){$('modal').style.display='none';return}
+ if(d.sell){S.coins+=S.creel.reduce((a,c)=>a+price(c),0);S.creel=[];save();panel('creel')}
+ if(d.k){const i=+d.i,cost=SHOP[d.k][i][1];
+  if(!S.own[d.k].includes(i)){if(S.coins<cost){e.target.textContent='Бракує монет';return}S.coins-=cost;S.own[d.k].push(i)}
+  S.use[d.k]=i;save();panel('shop')}};
+$('shop').onclick=()=>panel('shop');$('creel').onclick=()=>panel('creel');
+
+/* Цикл */
+const SKY=[0xf2b7a0,0x9fd0ee,0xe58a6b,0x14233f].map(c=>new THREE.Color(c)),WATER=new THREE.Color(0x0e4a63);
+let last=performance.now();
+function loop(now){requestAnimationFrame(loop);const dt=Math.min(.05,(now-last)/1000);last=now;
+ if($('modal').style.display=='block')return;T+=dt;
+ const day=(T/60)%4,k=day|0,sky=SKY[k].clone().lerp(SKY[(k+1)%4],day-k),night=k==3?1-(day-k):k==2?day-k:0;
+ hemi.intensity=.65-night*.3;sun.intensity=.4-night*.3;
+ scene.background.copy(under?WATER:sky);scene.fog.color.copy(scene.background);scene.fog.density=under?.13:.0035+.0015*Math.sin(T/23);
+ for(let i=0;i<1800;i+=3){flakes[i+1]-=dt*.8;flakes[i]+=Math.sin(T+i)*dt*.2;if(flakes[i+1]<0)flakes[i+1]=9}
+ sg.attributes.position.needsUpdate=true;snowfall.visible=!under;
+ jigs=jigs.filter(t=>T-t<3);const rate=jigs.length/3;
+ liftV+=(-lift*30-liftV*6)*dt;lift+=liftV*dt;
+ const lurePos=V(0,-depth+.5+Math.max(-.3,lift*2),0);
+ /* Буріння */
+ if(drilling){drilling+=dt/SHOP.auger[S.use.auger][2];auger.visible=true;auger.rotation.y+=dt*14;auger.position.y=.1-drilling*.65;
+  if((scrapeT-=dt)<0){burst(R(900,2200),.18,.35);scrapeT=.13}
+  if(drilling>=1){drilling=0;holeAt(scene).forEach(o=>o.position.add(spot.position));auger.visible=false;burst(700,.7,.6,'lowpass');say(`Нова лунка, глибина ${depth} м`)}}
+ for(const m of[...hole,...rod,...nod,line,lure])m.visible=!drilling;
+ if(!walk&&!fight&&!biter&&!drilling)frost=Math.min(1,frost+dt/90);lid.material.opacity=frost*.9;
+ /* Поведінка риб */
+ for(const f of fish){const s=SP[f.s];f.a+=dt*.4;let goal=V(Math.cos(f.a)*f.r,lurePos.y+f.y,Math.sin(f.a)*f.r*.6-.5),speed=.8;
+  if(f.st=='flee'){goal.multiplyScalar(2.2);goal.y=lurePos.y+f.y;speed=2.5;if((f.wait-=dt)<0)f.st='roam'}
+  else if(f.st!='hooked'){const good=rate>=s.r[0]&&rate<=s.r[1],fav=S.use.lure==s.l?2:S.use.lure?.8:1;
+   if((f.wait-=dt)<0&&!drilling)f.i=Math.max(0,Math.min(1.3,f.i+dt*(good?.13*fav*[[1.3,1,.8,.25],[1,1.2,.8,.3],[1.2,.6,1,.8],[1.4,1,.8,.25],[.9,.4,1.5,1.3]][f.s][(T/60|0)%4]:rate>s.r[1]?-.15:-.04)));
+   f.st=f.i>.35?'near':'roam';
+   if(f.st=='near'){goal=lurePos.clone();goal.x+=f.g.scale.x*(.35+(1-Math.min(1,f.i))*.8)*(Math.cos(f.a*.3)>0?1:-1);speed=.6}
+   if(!walk&&frost<1&&!biter&&!fight&&f.i>=1&&f.g.position.distanceTo(lurePos)<1.1&&Math.random()<dt*1.5){biter=f;biteT=1.5;say('Клює! Підсікайте!',1.5);burst(3000,.12,.3);navigator.vibrate&&navigator.vibrate([60,40,60])}}
+  else goal=V(Math.sin(T*5)*.4*(1+fight.surge),Math.min(-.25,.5-fight.d),Math.cos(T*3)*.3),speed=3;
+  const d=goal.sub(f.g.position),l=d.length();if(l>.02){f.g.position.addScaledVector(d,Math.min(1,speed*dt/l));
+   const face=f.st=='near'?lurePos.x-f.g.position.x:d.x;f.g.rotation.y=face<0?Math.PI:0}
+  f.g.children[1].rotation.y=Math.sin(T*8+f.a*9)*.5;f.g.visible=under}
+ if(biter&&(biteT-=dt)<0){flee(biter);biter=null;say('Запізно, риба виплюнула мормишку')}
+ /* Виважування */
+ let load=biter?(biter.s==2?-.3:.35+.25*Math.sin(T*30)):0;
+ if(fight){const F=fight,s=SP[F.f.s],q=SHOP.line[S.use.line][2];
+  if((F.next-=dt)<0){F.surge=F.surge?0:1;F.next=F.surge?R(.6,1.4):R(1,2.5);if(F.surge)burst(600,.4,.3,'lowpass')}
+  const w=F.f.w;F.e=Math.max(.15,F.e-dt*(F.surge?.09:.02)/Math.sqrt(Math.max(1,w))*(F.t/60+.3));
+  let aim=(w*(hold?.5:.25)+F.surge*w*.8*F.e*s.f/15+(hold?.2:0))/q*100;if(!hold)aim=Math.min(aim,55);
+  F.t=Math.max(0,F.t+dt*Math.max(-60,Math.min(45,(aim-F.t)*2)));
+  if(hold&&F.t<95){F.d-=dt*.6*(1-.7*F.e*Math.min(1,w/q))/(1+w*.1);if((clickT-=dt)<0){burst(4200,.025,.25);clickT=.07}}
+  if(F.surge){F.d=Math.min(depth,F.d+dt*.15);if(!hold&&(clickT-=dt)<0){burst(2800,.025,.2);clickT=.04}}
+  F.slack=F.t<8?F.slack+dt:0;load=F.t/100;
+  $('fill').style.width=Math.min(100,F.t)+'%';$('fill').style.background=F.t>75?'#ff3b30':F.t<20?'#ffd23f':'#4ade80';
+  if(F.t>=100)lose('Обрив! Жилка не витримала натягу.');else if(F.slack>1.5)lose('Зійшла: жилка провисла.');else if(F.d<=0)land();else if(msgT<=0)say(`${F.surge?'Риба рветься!':F.e<.45?'Риба втомилась':'Тягніть'} До лунки ${F.d.toFixed(1)} м`,.2)}
+ $('bar').style.display=fight?'block':'none';
+ /* Вудка, кивок, волосінь */
+ const base=V(.55,.75,1.35),tip=V(.04,.72,.38),pts=u=>{const p=base.clone().lerp(tip,u);p.y+=Math.sin(u*1.57)*.08-load*.42*u*u*u+lift*.25*u;return p};
+ rod.forEach((m,i)=>place(m,pts(i/10),pts((i+1)/10)));
+ let a=pts(1),end=a;const t0=a.clone();
+ nod.forEach((m,i)=>{const u=(i+1)/6;end=t0.clone().add(V(-.02*u,.04*u-(.05+load*.25+liftV*.02)*u*u,-.28*u));place(m,a,end);a=end});
+ const water=lurePos.clone();if(fight)water.copy(fight.f.g.position);
+ const lp=lineG.attributes.position;[end,V(0,0,0),water].forEach((p,i)=>lp.setXYZ(i,p.x,p.y,p.z));lp.needsUpdate=true;
+ lure.position.copy(water);lure.rotation.y+=dt*2;lure.material.color.setHex([0xc9c9c9,0xff5533,0xffd23f,0x35e0c0][S.use.lure]);
+ line.material.color.setHex(under?0xcfefff:0x334455);
+ /* Камера */
+ const cp=under?V(0,Math.min(-.15,(fight?fight.f.g.position.y:lurePos.y)+.35),3.1):V(.05,1.75,2.15);cam.position.copy(cp).add(spot.position);
+ cam.lookAt(spot.position.clone().add(under?V(0,fight?fight.f.g.position.y:lurePos.y,0):V(.05,.45,-.5)));
+ $('coins').textContent='🪙 '+S.coins;
+ $('info').textContent=`🐟 ${S.creel.length} · ${['Ранок','День','Вечір','Ніч'][k]}`;
+ act.textContent=fight?'Тримати: тягнути':frost>=1?'Прочистити лунку':'Підсікти';
+ msgT-=dt;
+ if(msgT<=0&&!fight){let t=under?'Тап або свайп угору: гра мормишкою':'Тапайте по екрану, щоб грати мормишкою';
+  if(S.use.sonar){const f=[...fish].sort((a,b)=>b.i-a.i)[0];t=!f?'Ехолот: тут порожньо. Пройдіться далі.':`Ехолот: дно ${depth} м. ${SP[f.s].n} ${f.w} кг, інтерес ${Math.min(100,f.i*100|0)}%. Темп ${rate.toFixed(1)}/с`}
+  else if(!fish.length)t='Тут не клює. Спробуйте інше місце.';
+  if(walk){const p=ahead(),i=near()||place2(p.x,p.z),n=i.fish?i.fish.length:i.n;t=S.use.sonar?`Ехолот: глибина ${i.d} м, риб під льодом: ${n}`:'Тягніть пальцем, щоб іти. Шукайте очерет, старі лунки, прапорці.'}
+  $('text').textContent=t}
+ if(walk){yaw-=joy.x*dt*1.8;const v=joy.y*Math.abs(joy.y)*8*dt,nx=me.x-Math.sin(yaw)*v,nz=me.z-Math.cos(yaw)*v;if(inside(nx,nz)||!inside(me.x,me.z))me.set(nx,0,nz);
+  if(Math.abs(joy.y)>.2&&(stepT-=dt)<0){burst(1300,.12,.2);stepT=.45}
+  mark.position.copy(ahead()).y=.06;cam.position.set(me.x,1.7,me.z);cam.lookAt(me.x-Math.sin(yaw)*4,.1,me.z-Math.cos(yaw)*4);
+  const q=ahead();act.textContent=near()?'Рибалити в цій лунці':inside(q.x,q.z)?'Бурити тут':'Тут берег';drawMap()}
+ snowfall.position.set(cam.position.x,0,cam.position.z);
+ ren.render(scene,cam)}
+requestAnimationFrame(loop);
+</script></body></html>
